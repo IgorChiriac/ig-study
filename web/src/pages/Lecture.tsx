@@ -16,6 +16,7 @@ import {
   Tooltip,
 } from "@mantine/core";
 import { useLocalStorage } from "@mantine/hooks";
+import { notifications } from "@mantine/notifications";
 import {
   IconChevronLeft,
   IconChevronRight,
@@ -24,7 +25,7 @@ import {
   IconMinimize,
   IconPlayerPlayFilled,
 } from "@tabler/icons-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Link,
   useLocation,
@@ -43,6 +44,7 @@ import type { Lecture as LectureDoc } from "../types";
 type Ctx = { uid: string };
 
 const NOTE_DEBOUNCE_MS = 2000;
+const FRESH_TIMEOUT_MS = 3000;
 
 /**
  * Seconds between a lecture ending and the next one starting.
@@ -63,7 +65,8 @@ export function Lecture() {
 
   const [lectures, setLectures] = useState<LectureDoc[] | null>(null);
   const [note, setNote] = useState("");
-  const [saved, setSaved] = useState(true);
+  const [dirty, setDirty] = useState(false);
+  const [fresh, setFresh] = useState(() => !navigator.onLine);
   const [countdown, setCountdown] = useState<number | null>(null);
 
   const [autoAdvance, setAutoAdvance] = useLocalStorage({
@@ -71,7 +74,12 @@ export function Lecture() {
     defaultValue: false,
   });
 
-  const noteLoadedRef = useRef(false);
+  // The edit not yet handed to Firestore. It carries its own lecture id, so a
+  // late flush can only ever write to the lecture the text was typed on.
+  const draftRef = useRef<{ lectureId: string; note: string } | null>(null);
+  const draftTimerRef = useRef<number | undefined>(undefined);
+  const lectureIdRef = useRef(lectureId);
+  lectureIdRef.current = lectureId;
   const playerRef = useRef<DrivePlayerHandle>(null);
   const stage = useElementFullscreen<HTMLDivElement>();
   // Engine capability, fixed for the life of the tab.
@@ -81,49 +89,89 @@ export function Lecture() {
   // re-renders, so the player reads it once into a ref of its own.
   const autoPlay = (location.state as { autoplay?: boolean } | null)?.autoplay === true;
 
-  useEffect(() => watchLectures(uid, projectId, setLectures), [uid, projectId]);
+  // The first snapshot can come from the on-device cache, and the players read
+  // their resume point exactly once. Hold them until the server has answered,
+  // or phone-then-laptop resumes from wherever the laptop was last time. The
+  // timeout is for a connection that claims to be up and isn't.
+  useEffect(() => {
+    const timer = window.setTimeout(() => setFresh(true), FRESH_TIMEOUT_MS);
+    const stop = watchLectures(uid, projectId, (list, fromCache) => {
+      setLectures(list);
+      if (!fromCache) setFresh(true);
+    });
+    return () => {
+      window.clearTimeout(timer);
+      stop();
+    };
+  }, [uid, projectId]);
 
   const lecture = lectures?.find((entry) => entry.id === lectureId) ?? null;
   const index = lectures?.findIndex((entry) => entry.id === lectureId) ?? -1;
   const previous = index > 0 ? lectures?.[index - 1] : undefined;
   const next = index >= 0 && lectures ? lectures[index + 1] : undefined;
 
+  const flushNote = useCallback(() => {
+    window.clearTimeout(draftTimerRef.current);
+    const draft = draftRef.current;
+    if (!draft) return;
+    draftRef.current = null;
+    setDirty(false);
+    // Resolves only once the server has it, which offline is never. The local
+    // write has already happened by then, so nothing waits on this.
+    saveNote(uid, projectId, draft.lectureId, draft.note).catch((exc: unknown) => {
+      // A refused write is rolled back locally, which would pull the text out
+      // of the editor too. Put it back unless something newer was typed.
+      if (lectureIdRef.current === draft.lectureId && !draftRef.current) {
+        draftRef.current = draft;
+        setNote(draft.note);
+        setDirty(true);
+      }
+      notifications.show({
+        title: "Note not saved",
+        message: exc instanceof Error ? exc.message : String(exc),
+        color: "red",
+        autoClose: false,
+      });
+    });
+  }, [uid, projectId]);
+
+  const editNote = (text: string) => {
+    setNote(text);
+    setDirty(true);
+    draftRef.current = { lectureId, note: text };
+    window.clearTimeout(draftTimerRef.current);
+    draftTimerRef.current = window.setTimeout(flushNote, NOTE_DEBOUNCE_MS);
+  };
+
   // The route element is not keyed, so moving between lectures updates the
-  // params without remounting this page. Every latch below has to be released
-  // by hand or it carries the previous lecture's state across — for the note
-  // that meant the old text staying in the editor and then being autosaved
-  // onto the new lecture, which auto-advance would do 36 times a course.
+  // params without remounting this page. The cleanup saves whatever was typed
+  // in the last two seconds, both on that move and on leaving the page.
   useEffect(() => {
-    noteLoadedRef.current = false;
-    setNote("");
-    setSaved(true);
     setCountdown(null);
-  }, [lectureId]);
+    return flushNote;
+  }, [lectureId, flushNote]);
 
+  // Locking the phone or switching apps fires neither an unmount nor the
+  // debounce: the timer is frozen with the page, and may never thaw.
   useEffect(() => {
-    if (lecture && !noteLoadedRef.current) {
-      noteLoadedRef.current = true;
-      setNote(lecture.note);
-    }
-  }, [lecture]);
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") flushNote();
+    };
+    window.addEventListener("pagehide", flushNote);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("pagehide", flushNote);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [flushNote]);
 
-  // Depends on the note text, not the whole lecture. Watching the document
-  // would restart the debounce every time anything else on it changed — a
-  // position write, a seen flag — for a value that had not moved.
-  const savedNote = lecture?.note;
-
+  // Follow the stored note unless there is an unsaved edit on top of it. The
+  // first value may be a stale cached one with the real note arriving a moment
+  // later; latching the first would then overwrite the newer note on save.
+  const storedNote = lecture?.note;
   useEffect(() => {
-    if (!noteLoadedRef.current) return;
-    if (note === savedNote) {
-      setSaved(true);
-      return;
-    }
-    setSaved(false);
-    const timer = setTimeout(() => {
-      void saveNote(uid, projectId, lectureId, note).then(() => setSaved(true));
-    }, NOTE_DEBOUNCE_MS);
-    return () => clearTimeout(timer);
-  }, [note, savedNote, uid, projectId, lectureId]);
+    if (storedNote !== undefined && !draftRef.current) setNote(storedNote);
+  }, [storedNote, lectureId]);
 
   const goNext = (autoplay: boolean) => {
     if (!next) return;
@@ -178,6 +226,12 @@ export function Lecture() {
   }
 
   const isYouTube = lecture.source === "youtube" && lecture.youtubeVideoId;
+  // "On this device" is the honest offline state: safe to close, not yet synced.
+  const syncState = dirty
+    ? { label: "saving…", color: "yellow" }
+    : lecture.unsynced
+      ? { label: "on this device", color: "blue" }
+      : { label: "saved", color: "teal" };
   const canFullscreen = elementFullscreen || !isYouTube;
 
   return (
@@ -200,7 +254,11 @@ export function Lecture() {
           <Grid.Col span={{ base: 12, md: 7 }}>
             <Stack gap="sm">
               <Paper withBorder radius="md" style={{ overflow: "hidden" }}>
-                {isYouTube ? (
+                {!fresh ? (
+                  <Group justify="center" py="xl">
+                    <Loader size="sm" />
+                  </Group>
+                ) : isYouTube ? (
                   <YouTubePlayer
                     key={lecture.id}
                     videoId={lecture.youtubeVideoId as string}
@@ -323,23 +381,24 @@ export function Lecture() {
                     lectureId={lectureId}
                     projectId={projectId}
                     hasNote={note.trim().length > 20}
+                    onBeforeGenerate={flushNote}
                     onSaved={() => undefined}
                   />
                 </Group>
-                <Badge size="xs" variant="light" color={saved ? "teal" : "yellow"}>
-                  {saved ? "saved" : "saving…"}
+                <Badge size="xs" variant="light" color={syncState.color}>
+                  {syncState.label}
                 </Badge>
               </Group>
               <Textarea
                 value={note}
-                onChange={(event) => setNote(event.currentTarget.value)}
+                onChange={(event) => editNote(event.currentTarget.value)}
                 placeholder="What did you actually understand? Write it in your own words — this is what the cards get made from."
                 autosize
                 minRows={14}
                 maxRows={30}
               />
               <Text size="xs" c="dimmed">
-                Saves automatically, straight to Firestore. Write at least a couple of sentences
+                Saves automatically, and works offline: it syncs when you reconnect. Write at least a couple of sentences
                 before generating cards — they can only be as good as the note.
               </Text>
             </Stack>

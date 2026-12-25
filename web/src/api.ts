@@ -28,15 +28,24 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const user = auth.currentUser;
   if (!user) throw new ApiError(401, "Not signed in");
 
-  const token = await user.getIdToken();
-  const response = await fetch(`${BASE}${path}`, {
-    ...init,
-    headers: {
-      ...init?.headers,
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json",
-    },
-  });
+  let response: Response;
+  try {
+    const token = await user.getIdToken();
+    response = await fetch(`${BASE}${path}`, {
+      ...init,
+      headers: {
+        ...init?.headers,
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+    });
+  } catch (exc) {
+    // "Failed to fetch" is all a browser says about being offline.
+    if (!navigator.onLine) {
+      throw new ApiError(0, "You're offline. This needs a connection; your notes don't.");
+    }
+    throw exc;
+  }
 
   if (!response.ok) {
     const body = await response.text();

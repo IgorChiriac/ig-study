@@ -1,0 +1,72 @@
+# Test api/ and deploy it to Cloud Run.
+#
+# No Google key is stored in this repo. GitHub proves which repo and branch is
+# running, and Google trusts only this repo's main branch (workload identity
+# federation). See api/README.md for the one-time setup.
+#
+# Secrets, environment variables and public access live on the Cloud Run service
+# and carry over between deploys, so none of them appear here.
+name: Deploy api
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "api/**"
+      - ".github/workflows/deploy-api.yml"
+  workflow_dispatch:
+
+# Queue rather than cancel: a half-finished Cloud Run deploy is worth letting end.
+concurrency:
+  group: deploy-api
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  PROJECT: ig-study
+  REGION: europe-west1
+  SERVICE: ig-study-api
+
+jobs:
+  test:
+    uses: ./.github/workflows/test.yml
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Sign in to Google Cloud
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: projects/379754101088/locations/global/workloadIdentityPools/github/providers/ig-study
+          service_account: github-deploy@ig-study.iam.gserviceaccount.com
+
+      # An API with no allowlist refuses everyone, its owner included. Logs here
+      # are public, so this checks for the name and never prints the value.
+      - name: Check the allowlist is set
+        run: |
+          names=$(gcloud run services describe "$SERVICE" --project "$PROJECT" --region "$REGION" \
+            --format='value(spec.template.spec.containers[0].env[].name)')
+          if ! grep -qw ALLOWED_EMAILS <<<"$names"; then
+            echo "::error::ALLOWED_EMAILS is not set on $SERVICE. See api/README.md."
+            exit 1
+          fi
+
+      - name: Deploy
+        run: |
+          gcloud run deploy "$SERVICE" --source api/ --project "$PROJECT" --region "$REGION" \
+            --timeout 3600 --concurrency 4 --quiet
+
+      - name: Check it is up and fully configured
+        run: |
+          url=$(gcloud run services describe "$SERVICE" --project "$PROJECT" --region "$REGION" \
+            --format='value(status.url)')
+          curl -fsS --retry 5 --retry-all-errors "$url/health" | jq -e '.ok and .missingConfig == []'

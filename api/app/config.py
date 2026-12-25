@@ -42,6 +42,11 @@ class Settings(BaseSettings):
     daily_new_cap: int = 30
     daily_review_cap: int = 60
 
+    # Comma-separated Google account emails that may use the API. Empty means
+    # nobody: this service holds a Drive credential and an Anthropic key, so a
+    # forgotten setting has to lock the owner out rather than let everyone in.
+    allowed_emails: str = ""
+
     firebase_project_id: str = "ig-study"
     allowed_origins: str = (
         "https://ig-study.web.app,https://ig-study.firebaseapp.com,http://localhost:5173"
@@ -57,6 +62,12 @@ class Settings(BaseSettings):
         """
         return [origin.strip() for origin in self.allowed_origins.split(",") if origin.strip()]
 
+    @property
+    def allowed_email_set(self) -> frozenset[str]:
+        return frozenset(
+            email.strip().lower() for email in self.allowed_emails.split(",") if email.strip()
+        )
+
     def missing(self) -> list[str]:
         """Names of required settings that are absent or too weak to use.
 
@@ -69,6 +80,7 @@ class Settings(BaseSettings):
             "GOOGLE_CLIENT_SECRET": self.google_client_secret,
             "DRIVE_REFRESH_TOKEN": self.drive_refresh_token,
             "STREAM_JWT_SECRET": self.stream_jwt_secret,
+            "ALLOWED_EMAILS": self.allowed_emails,
         }
         problems = [name for name, value in required.items() if not value]
         if self.stream_jwt_secret and len(self.stream_jwt_secret) < MIN_SIGNING_KEY_CHARS:

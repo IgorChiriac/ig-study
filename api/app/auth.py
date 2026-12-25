@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from typing import Any
 
 import firebase_admin
 import jwt
@@ -42,7 +43,11 @@ async def _firebase_app() -> firebase_admin.App:
 
 
 async def current_uid(request: Request) -> str:
-    """Verify the caller's Firebase ID token and return their uid.
+    """Verify the caller's Firebase ID token, check it is the owner, return the uid.
+
+    A valid token only proves *some* Google account signed in, and Firebase
+    lets any of them do that. Everything behind this dependency acts with the
+    owner's Drive credential and Anthropic key, so identity is not enough.
 
     Runs the verification off the event loop: it is RSA work plus an
     occasional key fetch, and the Admin SDK is synchronous.
@@ -60,7 +65,19 @@ async def current_uid(request: Request) -> str:
     uid = claims.get("uid") or claims.get("sub")
     if not uid:
         raise HTTPException(401, "Token carries no uid")
+    _require_allowed(claims)
     return str(uid)
+
+
+def _require_allowed(claims: dict[str, Any]) -> None:
+    """Reject any account that is not on the allowlist, and everyone if it is empty."""
+    allowed = settings().allowed_email_set
+    if not allowed:
+        raise HTTPException(503, "ALLOWED_EMAILS is not configured")
+    email = str(claims.get("email", "")).lower()
+    # An unverified address is a claim, not proof of owning the mailbox.
+    if claims.get("email_verified") is not True or email not in allowed:
+        raise HTTPException(403, "This account is not allowed to use this app")
 
 
 def sign_stream_token(lecture_id: str, uid: str) -> tuple[str, int]:

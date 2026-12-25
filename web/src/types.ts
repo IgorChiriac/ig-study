@@ -11,6 +11,8 @@ export type Lecture = {
   seen: boolean;
   note: string;
   positionS: number;
+  /** Written on this device, not yet confirmed by the server. */
+  unsynced: boolean;
 };
 
 export type Project = {

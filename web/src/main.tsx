@@ -17,6 +17,7 @@ import { Projects } from "./pages/Projects";
 import { Quiz } from "./pages/Quiz";
 import { Stats } from "./pages/Stats";
 import { UsagePage } from "./pages/Usage";
+import { registerOffline } from "./pwa";
 
 const theme = createTheme({
   primaryColor: "violet",
@@ -25,6 +26,8 @@ const theme = createTheme({
     "Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
   headings: { fontWeight: "650" },
 });
+
+registerOffline();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

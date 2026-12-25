@@ -1,6 +1,6 @@
 import { Alert, Box, Button, Group, Loader } from "@mantine/core";
 import { IconAlertTriangle, IconPlayerPlayFilled } from "@tabler/icons-react";
-import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
+import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 
 import { ApiError, streamUrl } from "../api";
 
@@ -18,6 +18,12 @@ import { ApiError, streamUrl } from "../api";
  */
 
 const MIN_MOVE_S = 5;
+
+/** Renew a stream URL this long before it lapses. */
+const EXPIRY_MARGIN_S = 30;
+const MIN_URL_AGE_MS = 60_000;
+/** Two failures closer together than this are a real fault, not an expiry. */
+const RETRY_WINDOW_MS = 30_000;
 
 export type DrivePlayerHandle = {
   /**
@@ -84,18 +90,82 @@ export function DrivePlayer({
     },
   }), []);
 
-  useEffect(() => {
-    let live = true;
+  const liveRef = useRef(false);
+  const expiresAtRef = useRef(0);
+  const loadedAtRef = useRef(0);
+  const renewingRef = useRef(false);
+  const lastFailureRef = useRef(-Infinity);
+
+  const load = useCallback(() => {
+    renewingRef.current = true;
+    setError(null);
     streamUrl(lectureId)
-      .then((result) => live && setSrc(result.url))
+      .then((result) => {
+        if (!liveRef.current) return;
+        expiresAtRef.current = result.expiresAt;
+        loadedAtRef.current = Date.now();
+        setSrc(result.url);
+      })
       .catch(
         (exc: unknown) =>
-          live && setError(exc instanceof ApiError ? exc.message : String(exc)),
-      );
-    return () => {
-      live = false;
-    };
+          liveRef.current && setError(exc instanceof ApiError ? exc.message : String(exc)),
+      )
+      .finally(() => {
+        renewingRef.current = false;
+      });
   }, [lectureId]);
+
+  useEffect(() => {
+    liveRef.current = true;
+    load();
+    return () => {
+      liveRef.current = false;
+    };
+  }, [load]);
+
+  /** Note where playback is, so the next source to load carries on from there. */
+  const rememberPlace = () => {
+    const video = videoRef.current;
+    // Before metadata loads the element reports 0, which is not where we were.
+    if (video && resumedRef.current) {
+      startAtRef.current = video.currentTime;
+      autoPlayRef.current = !video.paused;
+    }
+    resumedRef.current = false;
+  };
+
+  /**
+   * The token in the URL lasts an hour, so a lecture paused over lunch comes
+   * back to a source the server now refuses. Swap in a new one first.
+   *
+   * The minimum age is for a device clock that runs fast: judged by it every
+   * new URL has already lapsed, and this would renew forever.
+   */
+  const renewIfExpired = () => {
+    const now = Date.now();
+    if (renewingRef.current || now - loadedAtRef.current < MIN_URL_AGE_MS) return;
+    if (now / 1000 < expiresAtRef.current - EXPIRY_MARGIN_S) return;
+    rememberPlace();
+    load();
+  };
+
+  const handleError = () => {
+    if (renewingRef.current) return;
+    const now = Date.now();
+    const repeated = now - lastFailureRef.current < RETRY_WINDOW_MS;
+    lastFailureRef.current = now;
+    rememberPlace();
+    if (repeated) {
+      setError("The video stopped loading. Check your connection and try again.");
+    } else {
+      load();
+    }
+  };
+
+  const retry = () => {
+    setSrc(null);
+    load();
+  };
 
   useEffect(() => {
     const flush = () => {
@@ -125,7 +195,12 @@ export function DrivePlayer({
   if (error) {
     return (
       <Alert color="red" icon={<IconAlertTriangle size={16} />} radius={0}>
-        {error}
+        <Group justify="space-between">
+          {error}
+          <Button size="compact-sm" variant="light" color="red" onClick={retry}>
+            Try again
+          </Button>
+        </Group>
       </Alert>
     );
   }
@@ -158,7 +233,12 @@ export function DrivePlayer({
           // outcome, not an error — offer the tap instead of dying silently.
           void video.play().catch(() => setAutoplayBlocked(true));
         }}
-        onPlay={() => setAutoplayBlocked(false)}
+        onPlay={() => {
+          setAutoplayBlocked(false);
+          renewIfExpired();
+        }}
+        onSeeking={renewIfExpired}
+        onError={handleError}
         onPause={() => {
           const seconds = videoRef.current?.currentTime ?? 0;
           if (seconds >= 3) {

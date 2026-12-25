@@ -34,7 +34,9 @@ Deployed and working end to end on desktop.
 | 5 | Card generation, grading, SM-2 | done |
 | 6 | Quiz screen, usage and cost page | done |
 | 7 | YouTube courses: playlist scan, IFrame player, reverse detection | done |
-| — | Stats screen: reviews over time, weakest modules | not started |
+| 8 | Stats screen: reviews over time, weakest modules, goal | done |
+| 9 | Installable app; opens offline, notes sync on reconnect | done — not yet tried on the iPhone |
+| — | Offline video: download Drive lectures to the device | not started |
 
 **Still unverified: playback on the iPhone.** Every byte-level property WebKit
 cares about is asserted by the smoke test — the route ends in `.mp4`, the

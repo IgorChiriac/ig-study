@@ -145,6 +145,21 @@ Fix: revoke at [myaccount.google.com/permissions](https://myaccount.google.com/p
 
 ## Data
 
+### With the on-device cache, the first snapshot can be stale
+
+Firestore persistence is on, so `onSnapshot` answers from IndexedDB first and
+from the server a moment later. Anything that reads a value *once* off the first
+snapshot gets yesterday's: the note editor would overwrite a newer note from the
+laptop, and the player would resume from the wrong place.
+
+`watchLectures` passes `fromCache` for this. `pages/Lecture.tsx` holds the player
+until the server has answered, and the editor follows the stored note unless
+there is an unsaved edit on top of it.
+
+Offline, a write's promise **never resolves**, though the write is already safe
+on disk. Don't await one to decide whether something is saved; use
+`metadata.hasPendingWrites`.
+
 ### Sort naturally, not lexicographically
 
 `10. Advanced` sorts before `9. Basics` under a plain string sort. Course listings are full of this, and it makes the whole app feel broken in a way users can't quite articulate.
@@ -206,6 +221,12 @@ It's not an output-length budget. Sonnet 5 thinks by default, so a `max_tokens` 
 ---
 
 ## Infrastructure
+
+### The service worker must not touch video or `/__/`
+
+It caches the app shell and nothing else. Give the stream route a caching rule
+and the worker has to reproduce 206 semantics exactly, or WebKit plays nothing.
+Answer `/__/auth/…` with the app shell and Google sign-in breaks.
 
 ### Cloud Run needs the timeout raised
 
