@@ -67,13 +67,20 @@ The third secret. Not the Drive credential, not the Firebase key:
 python -c "import secrets; print(secrets.token_urlsafe(48))"
 ```
 
+### 3. Who may use it
+
+`ALLOWED_EMAILS` is the Google account (or comma-separated accounts) the API
+answers to. Firebase lets *any* Google account sign in, and this service acts
+with your Drive credential and Anthropic key, so a valid token is not enough.
+Left empty, every request is refused with a 503.
+
 ## Local development
 
 ```bash
 cd api
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
-cp .env.example .env          # fill in the four values
+cp .env.example .env          # fill in the values
 uvicorn app.main:app --reload --host 0.0.0.0
 ```
 
@@ -112,6 +119,16 @@ STREAM_JWT_SECRET=STREAM_JWT_SECRET:latest,\
 ANTHROPIC_API_KEY=ANTHROPIC_API_KEY:latest"
 ```
 
+The allowlist is a plain environment variable, and later deploys keep it:
+
+```bash
+gcloud run services update ig-study-api --region europe-west1 \
+  --update-env-vars "ALLOWED_EMAILS=you@example.com"
+```
+
+**Set it before deploying a version that checks it**, or the app is locked out
+until you do. `GET /health` lists it under `missingConfig` when absent.
+
 Rotating just the key later doesn't need a rebuild — add a secret version, then
 `gcloud run services update ig-study-api --update-secrets …` to force a new
 revision. Cloud Run resolves secrets at **instance start**, so a new version
@@ -120,7 +137,7 @@ alone never reaches the container already serving.
 Three flags are load-bearing:
 
 - **`--allow-unauthenticated`** — the browser cannot present a GCP IAM token, so
-  the Firebase ID token check *is* the only gate. This is why the budget alert
+  the Firebase ID token check plus `ALLOWED_EMAILS` *is* the only gate. This is why the budget alert
   exists.
 - **`--timeout 3600`** — the default cuts long streams. A lecture needs about six
   minutes; an hour is headroom.

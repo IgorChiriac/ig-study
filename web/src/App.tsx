@@ -1,6 +1,7 @@
 import {
   AppShell,
   Avatar,
+  Badge,
   Button,
   Center,
   Group,
@@ -11,6 +12,7 @@ import {
   Title,
   UnstyledButton,
 } from "@mantine/core";
+import { useNetwork } from "@mantine/hooks";
 import { IconBrandGoogleFilled, IconCards, IconCoin, IconLogout, IconSchool } from "@tabler/icons-react";
 import { onAuthStateChanged, signInWithPopup, signInWithRedirect, signOut } from "firebase/auth";
 import type { User } from "firebase/auth";
@@ -66,6 +68,7 @@ function SignIn() {
 export function App() {
   const { user, ready } = useUser();
   const [due, setDue] = useState(0);
+  const { online } = useNetwork();
 
   useEffect(() => {
     if (!user) return;
@@ -100,6 +103,11 @@ export function App() {
           </UnstyledButton>
 
           <Group gap="xs" wrap="nowrap">
+            {!online && (
+              <Badge variant="light" color="gray">
+                Offline
+              </Badge>
+            )}
             <Button
               component={Link}
               to="/quiz"

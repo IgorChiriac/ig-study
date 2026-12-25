@@ -15,7 +15,8 @@ import { notifications } from "@mantine/notifications";
 import { IconAlertTriangle, IconSparkles, IconTrash } from "@tabler/icons-react";
 import { useState } from "react";
 
-import { ApiError, generateCards, saveCards } from "../api";
+import { generateCards, saveCards } from "../api";
+import { noteSynced } from "../store";
 import type { DraftCard } from "../types";
 
 /**
@@ -29,11 +30,14 @@ export function CardDrafts({
   lectureId,
   projectId,
   hasNote,
+  onBeforeGenerate,
   onSaved,
 }: {
   lectureId: string;
   projectId: string;
   hasNote: boolean;
+  /** Hand over any unsaved edit. The API reads the note from Firestore. */
+  onBeforeGenerate: () => void;
   onSaved: (count: number) => void;
 }) {
   const [opened, setOpened] = useState(false);
@@ -46,9 +50,11 @@ export function CardDrafts({
     setBusy(true);
     setError(null);
     try {
+      onBeforeGenerate();
+      await noteSynced();
       setDrafts(await generateCards(lectureId, projectId, count));
     } catch (exc) {
-      setError(exc instanceof ApiError ? exc.message : String(exc));
+      setError(exc instanceof Error ? exc.message : String(exc));
     } finally {
       setBusy(false);
     }
@@ -68,7 +74,7 @@ export function CardDrafts({
       setDrafts(null);
       setOpened(false);
     } catch (exc) {
-      setError(exc instanceof ApiError ? exc.message : String(exc));
+      setError(exc instanceof Error ? exc.message : String(exc));
     } finally {
       setBusy(false);
     }

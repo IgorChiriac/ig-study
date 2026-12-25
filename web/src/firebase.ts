@@ -1,6 +1,10 @@
 import { initializeApp } from "firebase/app";
 import { GoogleAuthProvider, getAuth } from "firebase/auth";
-import { getFirestore } from "firebase/firestore";
+import {
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+} from "firebase/firestore";
 
 const app = initializeApp({
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
@@ -12,5 +16,15 @@ const app = initializeApp({
 });
 
 export const auth = getAuth(app);
-export const db = getFirestore(app);
+
+/**
+ * Kept in IndexedDB, not memory. This is what makes notes written on a plane
+ * survive closing the tab: the write is queued on disk and sent on reconnect.
+ *
+ * The cost is that a first snapshot may now be *stale* — see `fresh` in
+ * pages/Lecture.tsx before latching anything off one.
+ */
+export const db = initializeFirestore(app, {
+  localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
+});
 export const googleProvider = new GoogleAuthProvider();

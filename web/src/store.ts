@@ -10,6 +10,7 @@ import {
   setDoc,
   where,
   updateDoc,
+  waitForPendingWrites,
   writeBatch,
 } from "firebase/firestore";
 import { db } from "./firebase";
@@ -63,13 +64,19 @@ export function saveProjectOrder(uid: string, orderedIds: string[]) {
   return batch.commit();
 }
 
+/**
+ * `fromCache` is true until the server has confirmed the list, so callers that
+ * read a value once can wait rather than latch onto a stale one. Metadata
+ * changes are included because that confirmation often carries no data change,
+ * and would otherwise never be reported.
+ */
 export function watchLectures(
   uid: string,
   projectId: string,
-  onChange: (lectures: Lecture[]) => void,
+  onChange: (lectures: Lecture[], fromCache: boolean) => void,
 ) {
   const ordered = query(lecturesPath(uid, projectId), orderBy("orderIdx"));
-  return onSnapshot(ordered, (snapshot) => {
+  return onSnapshot(ordered, { includeMetadataChanges: true }, (snapshot) => {
     onChange(
       snapshot.docs.map((entry) => {
         const data = entry.data();
@@ -86,8 +93,10 @@ export function watchLectures(
           seen: Boolean(data.seen),
           note: (data.note as string) ?? "",
           positionS: (data.positionS as number) ?? 0,
+          unsynced: entry.metadata.hasPendingWrites,
         };
       }),
+      snapshot.metadata.fromCache,
     );
   });
 }
@@ -112,6 +121,25 @@ export function setSeen(uid: string, projectId: string, lectureId: string, seen:
 
 export function saveNote(uid: string, projectId: string, lectureId: string, note: string) {
   return setDoc(doc(lecturesPath(uid, projectId), lectureId), { note }, { merge: true });
+}
+
+/**
+ * Wait until the server has every local write, so the API reads the same note
+ * that is on screen. Offline that never happens, hence the limit.
+ */
+export async function noteSynced(limitMs = 10_000): Promise<void> {
+  let timer: number | undefined;
+  const limit = new Promise<never>((_, reject) => {
+    timer = window.setTimeout(
+      () => reject(new Error("Your note hasn't synced yet. Reconnect and try again.")),
+      limitMs,
+    );
+  });
+  try {
+    await Promise.race([waitForPendingWrites(db), limit]);
+  } finally {
+    window.clearTimeout(timer);
+  }
 }
 
 export function savePosition(
