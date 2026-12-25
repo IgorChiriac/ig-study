@@ -4,9 +4,7 @@
 # build — so the build has to happen here, before the deploy, or the previous
 # bundle is simply re-uploaded.
 #
-# Only the SPA is deployed. The FastAPI service stays a manual
-# `gcloud run deploy`: it changes rarely, and automating it would mean putting
-# a second set of GCP credentials in this repo for very little gain.
+# Only the SPA is deployed here. The FastAPI service has deploy-api.yml.
 name: Deploy web
 
 on:

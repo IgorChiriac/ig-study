@@ -96,6 +96,16 @@ ruff check . && ruff format . && pytest -q
 
 ## Deploy
 
+Pushing to `main` deploys `api/` through `.github/workflows/deploy-api.yml`. It
+signs in as `github-deploy@ig-study.iam.gserviceaccount.com` using workload
+identity federation (pool `github`, provider `ig-study`, limited to this repo's
+`main`), so there is no key to store or rotate. That account needs:
+
+- on the project: `roles/run.sourceDeveloper`, `roles/serviceusage.serviceUsageConsumer`
+- on the compute service account: `roles/iam.serviceAccountUser`
+
+What follows is the first-time setup, and the way to deploy by hand.
+
 ```bash
 gcloud config set project ig-study
 

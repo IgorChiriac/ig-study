@@ -68,7 +68,7 @@ python tools/get_refresh_token.py                  # one-time Drive consent
 python tools/prepare_upload.py <course> -o <out>   # faststart + codec check
 python tools/smoke_test.py --folder <driveId>      # end-to-end check
 
-# deploy — api (manual)
+# deploy — api (automatic on push to main; this is the manual fallback)
 gcloud run deploy ig-study-api --source api/ --region europe-west1 \
   --allow-unauthenticated --timeout 3600 --concurrency 4
 
@@ -83,8 +83,12 @@ deploys to Firebase Hosting on every push to `main` that touches `web/` or
 (a JSON key for a service account with the Firebase Hosting Admin and API Keys
 Viewer roles) plus the seven `VITE_*` values from `web/.env.example`.
 
-The API is not automated — it changes rarely, and a second set of GCP
-credentials in the repo would buy little.
+**So does the API.** `.github/workflows/deploy-api.yml` tests and deploys `api/`
+on every push to `main` that touches it. It stores no GCP credential: Google
+trusts this repo's `main` branch through workload identity federation. It
+refuses to deploy if `ALLOWED_EMAILS` is missing from the service.
+
+`.github/workflows/test.yml` runs the API tests and the web build on every PR.
 
 ## Working notes
 
